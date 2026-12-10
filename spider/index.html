@@ -95,7 +95,7 @@ const SN=['spades','hearts','clubs','diamonds'];
 const RN=['','A','2','3','4','5','6','7','8','9','10','J','Q','K'];
 const RW=['','ace','2','3','4','5','6','7','8','9','10','jack','queen','king'];
 const KEY='spider-v1';
-const VER='v12 · Dec 9, 2026';
+const VER='v13 · Dec 10, 2026';
 const $=id=>document.getElementById(id);
 const B=$('board'),FIX=$('fix'),LAY=$('lay');
 let S=null,undo=[],els=new Map(),geo={},drag=null,msgT,sure=0,FLY=[];const LAND=new Set();
@@ -318,12 +318,22 @@ B.addEventListener('pointerup',e=>{
     if(multi){if(!TOUCH.size){if(!multi.moved&&performance.now()-multi.t<450)$('undo').click();multi=null}return}}
   if(!felt)return;const f=felt;felt=null;
   const dx=e.clientX-f.x,dy=e.clientY-f.y,dt=performance.now()-f.t;
-  if(Math.abs(dx)>=90&&Math.abs(dy)<Math.abs(dx)*.7&&dt<1000){lastTap=null;deal();return}
+  if(dt<1000&&((Math.abs(dx)>=90&&Math.abs(dy)<Math.abs(dx)*.7)||(dy>=90&&Math.abs(dx)<dy*.7))){lastTap=null;deal();return}
   if(Math.hypot(dx,dy)>12)return;
   const now=performance.now();
   if(lastTap&&now-lastTap.t<400&&Math.hypot(e.clientX-lastTap.x,e.clientY-lastTap.y)<40){lastTap=null;$('hint').click()}
   else lastTap={t:now,x:e.clientX,y:e.clientY};
 });
+// Scroll wheel down = deal ("hit me"). One notch deals once; a cooldown keeps a long spin or trackpad momentum from dealing twice.
+let wheelAcc=0,wheelIdle=0,wheelLock=0;
+addEventListener('wheel',e=>{
+  e.preventDefault();const now=performance.now();
+  if(now<wheelLock){wheelAcc=0;return}
+  if(now-wheelIdle>250)wheelAcc=0;wheelIdle=now;
+  if(e.deltaY<=0){wheelAcc=0;return}
+  wheelAcc+=e.deltaMode===1?e.deltaY*40:e.deltaY;
+  if(wheelAcc>=40&&S&&!$('win').classList.contains('on')){wheelAcc=0;wheelLock=now+900;deal()}
+},{passive:false});
 B.addEventListener('contextmenu',e=>{e.preventDefault();if(lastPT==='mouse')$('undo').click()});
 FIX.addEventListener('click',e=>{if(e.target.closest('.stock'))deal()});
 
@@ -343,7 +353,7 @@ $('new').onclick=()=>{
 };
 $('again').onclick=()=>newGame(PICK);
 let PICK=1;
-$('ver').textContent=VER+'  ·  '+(matchMedia('(pointer:coarse)').matches?'Double-tap the felt for a hint · swipe across it to deal · two-finger tap to undo':'Double-click the felt for a hint · drag across it to deal · right-click to undo');
+$('ver').textContent=VER+'  ·  '+(matchMedia('(pointer:coarse)').matches?'Double-tap the felt for a hint · swipe across or down to deal · two-finger tap to undo':'Double-click the felt for a hint · scroll down or drag across it to deal · right-click to undo');
 function setPick(n){PICK=n;$('suitBtn').innerHTML=`${n} suit${n>1?'s':''} &#9662;`;$('menu').querySelectorAll('button').forEach(b=>b.setAttribute('aria-checked',String(+b.dataset.n===n)))}
 function menu(open){$('menu').hidden=!open;$('suitBtn').setAttribute('aria-expanded',String(open));if(open)$('menu').querySelector('[aria-checked=true]')?.focus()}
 $('suitBtn').onclick=e=>{e.stopPropagation();menu($('menu').hidden)};
