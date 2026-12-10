@@ -1,0 +1,236 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="robots" content="noindex, nofollow">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>FreeCell, No Ads</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Libre+Baskerville:wght@400;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="../table/table.css">
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true"><clipPath id="gclip" clipPathUnits="userSpaceOnUse"><rect x="-10" y="0" width="60" height="46"/></clipPath></svg>
+<main id="board" aria-label="Card table">
+  <div class="fix" id="fix"></div>
+  <div class="lay" id="lay"></div>
+  <div id="ver" aria-hidden="true"></div>
+  <div id="win"><div><h2>You cleared the table!</h2><p id="winTxt"></p><button class="btn" id="again">Deal a new game</button></div></div>
+</main>
+<footer>
+  <a class="title" href="../" title="Back to the lounge">FreeCell</a>
+  <button class="btn" id="new">New</button>
+  <div class="pop">
+    <button class="btn" id="gameBtn" aria-haspopup="dialog" aria-expanded="false">Game #1 &#9662;</button>
+    <div class="menu" id="gameMenu" hidden>
+      <form id="gameForm" style="display:flex;gap:8px;align-items:center;padding:6px">
+        <label for="gameNum" style="font-weight:700;white-space:nowrap">Game #</label>
+        <input id="gameNum" type="number" inputmode="numeric" min="1" max="32000" style="width:6.5em;min-height:44px;font:700 16px Georgia,serif;border-radius:8px;border:2px solid rgba(255,255,255,.35);background:rgba(255,255,255,.1);color:var(--ink);padding:0 8px">
+        <button class="btn" type="submit">Deal</button>
+      </form>
+      <button id="randomGame">Random game <i>1–32000</i></button>
+    </div>
+  </div>
+  <button class="btn" id="undo">Undo</button>
+  <button class="btn" id="hint">Hint</button>
+  <div class="stats"><span>Moves <b id="mv">0</b></span><span>Home <b id="hm">0</b> of 52</span></div>
+</footer>
+<div id="msg" role="status"></div>
+<script src="../table/table.js"></script>
+<script>
+{
+const {red,Deck,input,say,flash,stamp,newButton,save,load,tilt,artGate,$}=Table;
+const KEY='freecell-v1',VER='v1 · Dec 10, 2026';
+const B=$('board'),FIX=$('fix'),LAY=$('lay');
+let S=null,undo=[],geo={},auto=false;
+const deck=Deck(LAY,()=>({x:B.clientWidth/2-geo.cw/2,y:-geo.ch*1.5,w:geo.cw,h:geo.ch}));
+
+// Numbered deals use the same shuffle as Windows FreeCell, so "Game #617" here is Game #617 there.
+function msDeal(seed){
+  let s=seed;const rnd=()=>{s=(s*214013+2531011)&0x7fffffff;return s>>16};
+  const c=[];for(let i=51;i>=0;i--)c.push(i);
+  for(let i=0;i<52;i++){const j=51-rnd()%(52-i);[c[i],c[j]]=[c[j],c[i]]}
+  return c;
+}
+const SUIT=[2,3,1,0]; // Windows order clubs, diamonds, hearts, spades → our spades, hearts, clubs, diamonds
+function fresh(game){
+  const cols=[[],[],[],[],[],[],[],[]];
+  msDeal(game).forEach((n,i)=>{const id=n;cols[i%8].push({id,s:SUIT[n&3],r:(n>>2)+1,up:true,t:((id*53)%9-4)/2})});
+  return {game,cols,cells:[null,null,null,null],found:[[],[],[],[]],moves:0};
+}
+const push=()=>{undo.push(JSON.stringify(S));if(undo.length>400)undo.shift()};
+const home=()=>S.found.reduce((a,p)=>a+p.length,0);
+function canFound(k,f){const p=S.found[f];if(!p.length)return k.r===1;const t=p[p.length-1];return t.s===k.s&&t.r===k.r-1}
+function foundFor(k){for(let f=0;f<4;f++)if(canFound(k,f))return f;return -1}
+const freeCells=()=>S.cells.filter(x=>!x).length;
+const emptyCols=()=>S.cols.filter(c=>!c.length).length;
+// How many cards can move as one, using free cells and empty columns as temporary space.
+const maxMove=toEmpty=>(freeCells()+1)*2**Math.max(0,emptyCols()-(toEmpty?1:0));
+function isRun(c,i){
+  const col=S.cols[c];if(!col[i])return false;
+  for(let k=i;k<col.length-1;k++){const a=col[k],b=col[k+1];if(red(a)===red(b)||b.r!==a.r-1)return false}
+  return true;
+}
+function canCol(k,t){const col=S.cols[t];if(!col.length)return true;const top=col[col.length-1];return red(top)!==red(k)&&top.r===k.r+1}
+function cardsOf(src){
+  if(src.a==='x')return [S.cells[src.x]];
+  if(src.a==='f'){const p=S.found[src.f];return [p[p.length-1]]}
+  return S.cols[src.c].slice(src.i);
+}
+function take(src){
+  if(src.a==='x'){const k=S.cells[src.x];S.cells[src.x]=null;return [k]}
+  if(src.a==='f')return [S.found[src.f].pop()];
+  return S.cols[src.c].splice(src.i);
+}
+function legal(src,dst){
+  const run=cardsOf(src),k=run[0];
+  if(dst.a==='f')return run.length===1&&!(src.a==='f'&&src.f===dst.f)&&canFound(k,dst.f);
+  if(dst.a==='x')return run.length===1&&!S.cells[dst.x]&&src.a!=='x';
+  if(src.a==='c'&&src.c===dst.c)return false;
+  if(!canCol(k,dst.c))return false;
+  if(run.length>maxMove(!S.cols[dst.c].length)){say(`Only ${maxMove(!S.cols[dst.c].length)} cards can move together right now.`);return false}
+  return true;
+}
+function move(src,dst,rec=true){
+  if(rec)push();
+  const run=take(src);
+  if(dst.a==='f')S.found[dst.f].push(...run);else if(dst.a==='x')S.cells[dst.x]=run[0];else S.cols[dst.c].push(...run);
+  S.moves++;save(KEY,S);render();
+  if(home()===52){auto=false;setTimeout(win,350);return}
+  if(!auto)autoPlay();
+}
+// After each move, cards that can never be needed again in the tableau slide home on their own:
+// aces and twos always; anything else once both opposite-colour cards one rank lower are home.
+function safe(k){
+  if(k.r<=2)return true;
+  const lo=s=>{const p=S.found.find(p=>p.length&&p[0].s===s);return p?p.length:0};
+  const opp=red(k)?[0,2]:[1,3];
+  return opp.every(s=>lo(s)>=k.r-1);
+}
+function tops(){
+  const t=[];
+  S.cols.forEach((col,c)=>{if(col.length)t.push({src:{a:'c',c,i:col.length-1},k:col[col.length-1]})});
+  S.cells.forEach((k,x)=>{if(k)t.push({src:{a:'x',x},k})});
+  return t;
+}
+function autoPlay(){
+  const m=tops().find(({k})=>foundFor(k)>=0&&safe(k));
+  if(!m){auto=false;render();return}
+  auto=true;
+  setTimeout(()=>{move(m.src,{a:'f',f:foundFor(m.k)},false);if(auto)autoPlay()},140);
+}
+// "Hit me" in FreeCell: send everything that can go home right now, safe or not.
+function collect(){
+  if(auto)return;
+  const m=tops().find(({k})=>foundFor(k)>=0);
+  if(!m)return say('Nothing can go home yet.');
+  push();auto=true;
+  const step=()=>{const n=tops().find(({k})=>foundFor(k)>=0);if(!n){auto=false;render();return}
+    move(n.src,{a:'f',f:foundFor(n.k)},false);if(home()<52)setTimeout(step,140)};
+  step();
+}
+function smart(src){
+  const run=cardsOf(src),k=run[0];
+  if(run.length===1&&src.a!=='f'){const f=foundFor(k);if(f>=0)return move(src,{a:'f',f})}
+  for(let t=0;t<8;t++)if(S.cols[t].length&&!(src.a==='c'&&src.c===t)&&canCol(k,t)&&run.length<=maxMove(false))return move(src,{a:'c',c:t});
+  const e=S.cols.findIndex(c=>!c.length);
+  if(e>=0&&!(src.a==='c'&&src.i===0)&&run.length<=maxMove(true))return move(src,{a:'c',c:e});
+  if(run.length===1&&src.a==='c'){const x=S.cells.findIndex(v=>!v);if(x>=0)return move(src,{a:'x',x})}
+  say(run.length>1?`Not enough room to move ${run.length} cards together.`:'No spot for that card yet.');
+}
+function findHint(){
+  for(const {src,k} of tops()){const f=foundFor(k);if(f>=0)return {src,dst:{a:'f',f}}}
+  let best=null,bv=-1;
+  S.cols.forEach((col,c)=>{if(!col.length)return;let i=col.length-1;while(i>0&&isRun(c,i-1))i--;
+    for(let j=i;j<col.length;j++){const n=col.length-j;
+      for(let t=0;t<8;t++){if(t===c||!S.cols[t].length)continue;
+        if(canCol(col[j],t)&&n<=maxMove(false)){const v=(j===0?5:0)+(j===i?3:0)+(13-(col[j-1]?.r||13))/13;if(v>bv){bv=v;best={src:{a:'c',c,i:j},dst:{a:'c',c:t}}}}}}});
+  if(best)return best;
+  for(let x=0;x<4;x++){const k=S.cells[x];if(!k)continue;for(let t=0;t<8;t++)if(S.cols[t].length&&canCol(k,t))return {src:{a:'x',x},dst:{a:'c',c:t}}}
+  const e=S.cols.findIndex(c=>!c.length);
+  if(e>=0){for(let x=0;x<4;x++)if(S.cells[x])return {src:{a:'x',x},dst:{a:'c',c:e}};
+    for(let c=0;c<8;c++){const col=S.cols[c];if(col.length<2)continue;let i=col.length-1;while(i>0&&isRun(c,i-1))i--;if(i>0&&col.length-i<=maxMove(true))return {src:{a:'c',c,i},dst:{a:'c',c:e}}}}
+  const x=S.cells.findIndex(v=>!v);
+  if(x>=0){let lo=null;S.cols.forEach((col,c)=>{if(col.length>1&&(!lo||col.length<S.cols[lo.c].length))lo={c}});
+    if(lo)return {src:{a:'c',c:lo.c,i:S.cols[lo.c].length-1},dst:{a:'x',x}}}
+  return null;
+}
+function box(x,y){return `left:${x}px;top:${y}px;width:${geo.cw}px;height:${geo.ch}px`}
+const colX=c=>geo.x0+(c+1)*(geo.cw+geo.gap);
+function drawFixed(){
+  let h='';
+  for(let x=0;x<4;x++)h+=`<div class="slot cell" data-x="${x}" style="${box(colX(x),0)}"></div>`;
+  for(let f=0;f<4;f++)h+=`<div class="slot found" data-f="${f}" style="${box(colX(4+f),0)}"><span>A</span></div>`;
+  for(let c=0;c<8;c++)h+=`<div class="slot" data-col="${c}" style="${box(colX(c),geo.y0)}"></div>`;
+  FIX.innerHTML=h;
+}
+function render(){
+  const W=B.clientWidth,H=B.clientHeight;if(!W||!H||!S)return;
+  const gap=Math.max(4,Math.min(14,W*.012));
+  const cw=Math.min((W-gap*9)/10,H*.2),ch=cw*1.452,x0=(W-(cw*10+gap*9))/2,y0=ch+gap*1.6;
+  geo={gap,cw,ch,x0,y0};B.style.setProperty('--cw',cw+'px');
+  {const r=B.getBoundingClientRect();$('msg').style.top=(r.top+H-46)+'px';$('msg').style.left=(r.left+W/2)+'px'}
+  drawFixed();
+  S.cells.forEach((k,x)=>{if(k)deck.place(k,colX(x),0,1,cw,ch,tilt(k)*.5)});
+  S.found.forEach((p,f)=>p.forEach((k,i)=>deck.place(k,colX(4+f),0,i+1,cw,ch)));
+  const avail=H-y0-ch-4;
+  S.cols.forEach((col,c)=>{
+    let o=ch*.25;const need=(col.length-1)*o;if(need>avail&&need>0)o*=avail/need;
+    col.forEach((k,i)=>deck.place(k,colX(c),y0+i*o,i+1,cw,ch,tilt(k)));
+  });
+  $('mv').textContent=S.moves;$('hm').textContent=home();
+  $('undo').disabled=!undo.length||auto;
+  $('gameBtn').innerHTML=`Game #${S.game} &#9662;`;
+}
+function find(id){
+  for(let x=0;x<4;x++)if(S.cells[x]&&S.cells[x].id===id)return {a:'x',x};
+  for(let f=0;f<4;f++){const i=S.found[f].findIndex(k=>k.id===id);if(i>=0)return {a:'f',f,i}}
+  for(let c=0;c<8;c++){const i=S.cols[c].findIndex(k=>k.id===id);if(i>=0)return {a:'c',c,i}}
+  return null;
+}
+function win(){$('winTxt').textContent=`Game #${S.game}, all 52 home in ${S.moves} moves.`;$('win').classList.add('on')}
+const rand=()=>1+Math.floor(Math.random()*32000);
+function newGame(g){auto=false;undo=[];deck.clear();S=fresh(g);$('win').classList.remove('on');save(KEY,S);render()}
+function doUndo(){if(!undo.length||auto)return;S=JSON.parse(undo.pop());$('win').classList.remove('on');save(KEY,S);render()}
+function hint(){
+  const h=findHint(),lit=[];
+  if(h){cardsOf(h.src).forEach(q=>lit.push(deck.get(q.id)));
+    if(h.dst.a==='f'){const p=S.found[h.dst.f];lit.push(p.length?deck.get(p[p.length-1].id):FIX.querySelector(`.found[data-f="${h.dst.f}"]`))}
+    else if(h.dst.a==='x')lit.push(FIX.querySelector(`.cell[data-x="${h.dst.x}"]`));
+    else{const tc=S.cols[h.dst.c];lit.push(tc.length?deck.get(tc[tc.length-1].id):FIX.querySelector(`.slot[data-col="${h.dst.c}"]`))}
+  }else say('No moves left. Try Undo, or start a new game.');
+  flash(lit);
+}
+function gameMenu(open){$('gameMenu').hidden=!open;$('gameBtn').setAttribute('aria-expanded',String(open));if(open){$('gameNum').value=S.game;$('gameNum').select()}}
+
+input({B,LAY,FIX,deck,render,deal:collect,hint,undo:doUndo,busy:()=>auto,escape:()=>gameMenu(false),
+  pick(id){
+    const loc=find(id);if(!loc)return null;let src;
+    if(loc.a==='x')src=loc;
+    else if(loc.a==='f'){if(loc.i!==S.found[loc.f].length-1)return null;src={a:'f',f:loc.f}}
+    else{if(!isRun(loc.c,loc.i)){say('Only a run of alternating colours, in order, can move together.');return null}src=loc}
+    return {ids:cardsOf(src).map(k=>k.id),data:src};
+  },
+  tap:smart,
+  drop(src,cx,cy){
+    const t=Math.max(0,Math.min(7,Math.floor((cx-colX(0)+geo.gap/2)/(geo.cw+geo.gap))));
+    let dst;
+    if(cy<geo.y0-geo.gap*.3)dst=t<4?{a:'x',x:t}:{a:'f',f:t-4};
+    else dst={a:'c',c:t};
+    if(legal(src,dst)){move(src,dst);return true}
+    if(dst.a==='f'){const f=foundFor(cardsOf(src)[0]);if(cardsOf(src).length===1&&f>=0&&src.a!=='f'){move(src,{a:'f',f});return true}}
+    return false;
+  }});
+$('undo').onclick=doUndo;$('hint').onclick=hint;
+newButton($('new'),()=>S.moves&&home()<52,()=>newGame(rand()));
+$('again').onclick=()=>newGame(rand());
+$('gameBtn').onclick=e=>{e.stopPropagation();gameMenu($('gameMenu').hidden)};
+$('gameForm').onsubmit=e=>{e.preventDefault();const n=Math.round(+$('gameNum').value);
+  if(!(n>=1&&n<=32000))return say('Pick a game number from 1 to 32000.');gameMenu(false);newGame(n)};
+$('randomGame').onclick=()=>{gameMenu(false);newGame(rand())};
+document.addEventListener('click',e=>{if(!e.target.closest('.pop'))gameMenu(false)});
+stamp(VER,'send cards home');
+artGate.then(()=>{
+  S=load(KEY,d=>Array.isArray(d.cols)&&d.cols.length===8&&Array.isArray(d.cells))||fresh(rand());save(KEY,S);
+  new ResizeObserver(()=>render()).observe(B);render();if(home()===52)win();else autoPlay();
+});
+}
+</script>
+</body></html>
