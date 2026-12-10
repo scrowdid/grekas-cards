@@ -95,7 +95,7 @@ const SN=['spades','hearts','clubs','diamonds'];
 const RN=['','A','2','3','4','5','6','7','8','9','10','J','Q','K'];
 const RW=['','ace','2','3','4','5','6','7','8','9','10','jack','queen','king'];
 const KEY='spider-v1';
-const VER='v14 · Dec 10, 2026';
+const VER='v15 · Dec 10, 2026';
 const $=id=>document.getElementById(id);
 const B=$('board'),FIX=$('fix'),LAY=$('lay');
 let S=null,undo=[],els=new Map(),geo={},drag=null,msgT,sure=0,FLY=[];const LAND=new Set();
@@ -372,7 +372,7 @@ $('new').onclick=()=>{
   sure=0;$('new').textContent='New';newGame(PICK);
 };
 $('again').onclick=()=>newGame(PICK);
-let PICK=1;
+let PICK=2;
 $('ver').textContent=VER+'  ·  '+(matchMedia('(pointer:coarse)').matches?'Double-tap the felt for a hint · swipe across or down to deal · two-finger tap to undo':'Double-click the felt for a hint · scroll down or drag across it to deal · right-click to undo');
 function setPick(n){PICK=n;$('suitBtn').innerHTML=`${n} suit${n>1?'s':''} &#9662;`;$('menu').querySelectorAll('button').forEach(b=>b.setAttribute('aria-checked',String(+b.dataset.n===n)))}
 function menu(open){$('menu').hidden=!open;$('suitBtn').setAttribute('aria-expanded',String(open));if(open)$('menu').querySelector('[aria-checked=true]')?.focus()}
@@ -389,7 +389,7 @@ document.addEventListener('keydown',e=>{
 const ro=new ResizeObserver(()=>render());
 
 function start(d){
-  S=(d&&Array.isArray(d.cols))?d:(load()||fresh(1));
+  S=(d&&Array.isArray(d.cols))?d:(load()||fresh(2));
   setPick(S.n);
   window.claude?.hot?.snapshot?.(()=>S);
   ro.observe(B);render();

@@ -72,7 +72,7 @@ select option{color:#000;background:#fff}
   <a class="title" href="../" title="Back to the lounge">Klondike</a>
   <button class="btn" id="new">New</button>
   <div class="pop">
-    <button class="btn" id="suitBtn" aria-haspopup="menu" aria-expanded="false">Draw 1 &#9662;</button>
+    <button class="btn" id="suitBtn" aria-haspopup="menu" aria-expanded="false">Draw 3 &#9662;</button>
     <div class="menu" id="menu" role="menu" hidden>
       <button role="menuitemradio" data-n="1">Draw 1 <i>Easier</i></button>
       <button role="menuitemradio" data-n="3">Draw 3 <i>Classic</i></button>
@@ -90,7 +90,7 @@ const SN=['spades','hearts','clubs','diamonds'];
 const RN=['','A','2','3','4','5','6','7','8','9','10','J','Q','K'];
 const RW=['','ace','2','3','4','5','6','7','8','9','10','jack','queen','king'];
 const KEY='klondike-v1';
-const VER='v2 · Dec 10, 2026';
+const VER='v3 · Dec 10, 2026';
 const $=id=>document.getElementById(id);
 const B=$('board'),FIX=$('fix'),LAY=$('lay');
 let S=null,undo=[],els=new Map(),geo={},drag=null,msgT,sure=0,auto=false;
@@ -242,16 +242,16 @@ function face(k){
 function box(x,y){return `left:${x}px;top:${y}px;width:${geo.cw}px;height:${geo.ch}px`}
 const colX=c=>geo.x0+c*(geo.cw+geo.gap);
 function drawFixed(){
-  let h=`<div class="slot stock" style="${box(colX(0),0)}"></div>`;
-  if(!S.stock.length&&S.waste.length)h+=`<div class="pill" style="left:${colX(0)+geo.cw/2}px;top:${geo.ch/2}px">&#8635;</div>`;
-  h+=`<div class="slot" style="${box(colX(1),0)}"></div>`;
+  let h=`<div class="slot stock" style="${box(geo.sx,geo.sy)}"></div>`;
+  if(S.stock.length)h+=`<div class="pill" style="left:${geo.sx+geo.cw/2}px;top:${geo.sy+geo.ch/2}px;z-index:120">${S.stock.length}</div>`;
+  else if(S.waste.length)h+=`<div class="pill" style="left:${geo.sx+geo.cw/2}px;top:${geo.sy+geo.ch/2}px">&#8635;</div>`;
   for(let f=0;f<4;f++)h+=`<div class="slot found" data-f="${f}" style="${box(colX(3+f),0)}"><span>A</span></div>`;
   for(let c=0;c<7;c++)h+=`<div class="slot" data-col="${c}" style="${box(colX(c),geo.y0)}"></div>`;
   FIX.innerHTML=h;
 }
 function el(k){
   let e=els.get(k.id);
-  if(!e){e=document.createElement('div');e.dataset.id=k.id;e.style.cssText=box(colX(0),0);LAY.append(e);els.set(k.id,e);void e.offsetWidth}
+  if(!e){e=document.createElement('div');e.dataset.id=k.id;e.style.cssText=box(geo.sx,geo.sy);LAY.append(e);els.set(k.id,e);void e.offsetWidth}
   return e;
 }
 function place(k,x,y,z,rot=true){
@@ -259,18 +259,23 @@ function place(k,x,y,z,rot=true){
   if(e._up!==k.up){e._up=k.up;e.className='card '+(k.up?(red(k)?'red':'blk'):'down');e.innerHTML=k.up?face(k):''}
   e.classList.remove('drag');
   stackZ(e,z,x,y);
-  Object.assign(e.style,{left:x+'px',top:y+'px',width:geo.cw+'px',height:geo.ch+'px',transform:`rotate(${rot?tilt(k)*.6:0}deg)`});
+  Object.assign(e.style,{left:x+'px',top:y+'px',width:geo.cw+'px',height:geo.ch+'px',transform:`rotate(${rot?tilt(k):0}deg)`});
 }
 function render(){
   const W=B.clientWidth,H=B.clientHeight;if(!W||!H||!S)return;
   const gap=Math.max(4,Math.min(16,W*.014));
-  const cw=Math.min((W-gap*6)/7,H/1.452/2.5),ch=cw*1.452,x0=(W-(cw*7+gap*6))/2,y0=ch+gap*1.6;
-  geo={gap,cw,ch,x0,y0};B.style.setProperty('--cw',cw+'px');
+  // Seven tableau columns plus a rail on the right: the stock sits low in the rail, near a resting thumb,
+  // where no growing column can ever cover it; the waste fans upward from just above it.
+  const RAIL=1.45;
+  const cw=Math.min((W-gap*8)/(7+RAIL),H*.19),ch=cw*1.452,x0=(W-(cw*(7+RAIL)+gap*8))/2,y0=ch+gap*1.6;
+  const sx=x0+7*(cw+gap)+gap+(cw*RAIL-cw)/2,sy=H-ch-gap;
+  geo={gap,cw,ch,x0,y0,sx,sy};B.style.setProperty('--cw',cw+'px');
   {const r=B.getBoundingClientRect();$('msg').style.top=(r.top+y0+ch*.5)+'px';$('msg').style.left=(r.left+W/2)+'px'}
   drawFixed();
-  S.stock.forEach((k,i)=>place(k,colX(0)-Math.min(i,6)*0+0,-Math.min(Math.floor(i/8),2)*1.5,i+1,false));
+  S.stock.forEach((k,i)=>place(k,sx,sy-Math.min(Math.floor(i/8),2)*1.5,i+1,false));
   const n=S.waste.length,v=S.draw===3?Math.min(3,n):Math.min(1,n);
-  S.waste.forEach((k,j)=>{const off=Math.max(0,j-(n-v));place(k,colX(1)+off*cw*.3,0,j+1,false)});
+  const wy=sy-ch-gap*1.4;
+  S.waste.forEach((k,j)=>{const back=Math.min(v-1,Math.max(0,n-1-j));place(k,sx,wy-back*ch*.27,j+1)});
   S.found.forEach((p,f)=>p.forEach((k,i)=>place(k,colX(3+f),0,i+1,false)));
   const avail=H-y0-ch-4;
   S.cols.forEach((col,c)=>{
@@ -376,7 +381,7 @@ $('new').onclick=()=>{
   sure=0;$('new').textContent='New';newGame(PICK);
 };
 $('again').onclick=()=>newGame(PICK);
-let PICK=1;
+let PICK=3;
 $('ver').textContent=VER+'  ·  '+(matchMedia('(pointer:coarse)').matches?'Double-tap the felt for a hint · swipe across or down to draw · two-finger tap to undo':'Double-click the felt for a hint · scroll down or drag across it to draw · right-click to undo');
 function setPick(n){PICK=n;$('suitBtn').innerHTML=`Draw ${n} &#9662;`;$('menu').querySelectorAll('button').forEach(b=>b.setAttribute('aria-checked',String(+b.dataset.n===n)))}
 function menu(open){$('menu').hidden=!open;$('suitBtn').setAttribute('aria-expanded',String(open));if(open)$('menu').querySelector('[aria-checked=true]')?.focus()}
@@ -391,7 +396,7 @@ document.addEventListener('keydown',e=>{
   else if(e.key==='d'||e.key==='D'||e.key===' '){e.preventDefault();hit()}
 });
 const ro=new ResizeObserver(()=>render());
-artGate.then(()=>{S=load()||fresh(1);save();setPick(S.draw);ro.observe(B);render();if(home()===52)win()});
+artGate.then(()=>{S=load()||fresh(3);save();setPick(S.draw);ro.observe(B);render();if(home()===52)win()});
 
 }
 </script>
