@@ -95,7 +95,7 @@ const SN=['spades','hearts','clubs','diamonds'];
 const RN=['','A','2','3','4','5','6','7','8','9','10','J','Q','K'];
 const RW=['','ace','2','3','4','5','6','7','8','9','10','jack','queen','king'];
 const KEY='spider-v1';
-const VER='v13 · Dec 10, 2026';
+const VER='v14 · Dec 10, 2026';
 const $=id=>document.getElementById(id);
 const B=$('board'),FIX=$('fix'),LAY=$('lay');
 let S=null,undo=[],els=new Map(),geo={},drag=null,msgT,sure=0,FLY=[];const LAND=new Set();
@@ -191,12 +191,31 @@ const GL={A:'M1.5,50L15,0M28.5,50L15,0M6.9,30H23.1',
  K:'M4.6,0V46M33.6,-4L4.6,28M11.8,20.3L29.4,50'};
 const GW={10:34};
 const idx=k=>`<path class="gl" clip-path="url(#gclip)" d="${GL[RN[k.r]]}" transform="translate(${31-(GW[RN[k.r]]||30)/2*.95} 22) scale(.95 1.04)"/>${pip(k.s,31,95,15*K[k.s],0)}`;
+const ARTB='cards/';
+// Card art: fetch each court/ace image once, hold it in memory as a blob, decode it, and paint it
+// once off-screen, so a card never flips face-up before its picture is ready.
+const ART={},KEEP=[];
+const ARTN=[];for(let s=0;s<4;s++)for(let r=11;r<=13;r++)ARTN.push(RN[r]+SL[s]);ARTN.push('AS');
+const art=n=>ART[n]||(ARTB+n+'.webp');
+const artReady=Promise.all(ARTN.map(n=>fetch(ARTB+n+'.webp').then(r=>{if(!r.ok)throw 0;return r.blob()})
+  .then(b=>{const u=URL.createObjectURL(b),im=new Image();im.src=u;KEEP.push(im);return im.decode().then(()=>{ART[n]=u})}).catch(()=>{})))
+  .then(()=>{const w=document.createElement('div');w.setAttribute('aria-hidden','true');w.style.cssText='position:fixed;left:-9999px;top:0;width:40px;height:58px;opacity:.01;pointer-events:none';
+    w.innerHTML=ARTN.map(n=>`<svg viewBox="0 0 360 523" width="40" height="58"><image href="${art(n)}" width="360" height="523"/></svg>`).join('');document.body.append(w);
+    return new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)))});
+const artGate=Promise.race([artReady,new Promise(r=>setTimeout(r,3000))]);
+// A card that is travelling rides above everything it passes over, then settles into its stack order.
+function stackZ(e,z,x,y){
+  const moved=Math.abs((parseFloat(e.style.left)||0)-x)>1||Math.abs((parseFloat(e.style.top)||0)-y)>1;
+  e._z=z;
+  if(moved){e.style.zIndex=300+z;clearTimeout(e._zt);e._zt=setTimeout(()=>{e._zt=null;e.style.zIndex=e._z},480)}
+  else if(!e._zt)e.style.zIndex=z;
+}
 const FACES={};
 function face(k){
   const key=k.r+'-'+k.s;if(FACES[key])return FACES[key];
   let body='';
-  if(k.r>10)body=`<image href="cards/${RN[k.r]}${SL[k.s]}.webp" width="360" height="523"/><rect width="53.5" height="122" fill="#ebe4cb"/><rect x="306.5" y="401" width="53.5" height="122" fill="#ebe4cb"/>`;
-  else if(k.r===1)body=k.s===0?'<image href="cards/AS.webp" width="360" height="523"/>':pip(k.s,180,261.5,48*K[k.s],0);
+  if(k.r>10)body=`<image href="${art(RN[k.r]+SL[k.s])}" width="360" height="523"/><rect width="53.5" height="122" fill="#ebe4cb"/><rect x="306.5" y="401" width="53.5" height="122" fill="#ebe4cb"/>`;
+  else if(k.r===1)body=k.s===0?`<image href="${art('AS')}" width="360" height="523"/>`:pip(k.s,180,261.5,48*K[k.s],0);
   else{const h=PR*K[k.s],w=h*HW[k.s],d=h*CY[k.s]*OPT,gT=Y0+h+d,gB=Y1-h-d,cx=[X0+w,180,X1-w];
     body=LAYOUT[k.r].map(([c,f])=>{const g=gT+f*(gB-gT),fl=f>.5;return pip(k.s,cx[c],fl?g+d:g-d,h,fl)}).join('')}
   const ix=idx(k);
@@ -243,7 +262,8 @@ function render(){
       const e=el(k);seen.add(k.id);
       if(e._up!==k.up){e._up=k.up;e.className='card '+(k.up?(k.s%2?'red':'blk'):'down');e.innerHTML=k.up?face(k):''}
       e.classList.remove('drag','fly');
-      Object.assign(e.style,{left:x+'px',top:y+'px',width:cw+'px',height:ch+'px',zIndex:i+1,transform:`rotate(${tilt(k)}deg)`,transitionDelay:''});
+      stackZ(e,i+1,x,y);
+      Object.assign(e.style,{left:x+'px',top:y+'px',width:cw+'px',height:ch+'px',transform:`rotate(${tilt(k)}deg)`,transitionDelay:''});
       y+=k.up?uO:dO;
     });
   });
@@ -260,7 +280,7 @@ function launch(g){
   if(!es.length||matchMedia('(prefers-reduced-motion: reduce)').matches)return land(g);
   const t0=parseFloat(es[0].style.top)-geo.ch*.12,l0=parseFloat(es[0].style.left);
   const fx=geo.x0+g.f*(geo.cw*MINI+geo.gap*.6);
-  es.forEach((e,i)=>{e.classList.add('fly');e.style.zIndex=600+i;e.style.transform='rotate(0deg)';e.style.transitionDelay=((es.length-1-i)*26)+'ms';e.style.top=t0+'px';e.style.left=l0+'px'});
+  es.forEach((e,i)=>{clearTimeout(e._zt);e._zt=null;e.classList.add('fly');e.style.zIndex=600+i;e.style.transform='rotate(0deg)';e.style.transitionDelay=((es.length-1-i)*26)+'ms';e.style.top=t0+'px';e.style.left=l0+'px'});
   setTimeout(()=>{if(!FLY.includes(g))return;es.forEach((e,i)=>{e.style.transitionDelay=(i*14)+'ms';e.style.left=fx+'px';e.style.top='0px';e.style.width=geo.cw*MINI+'px';e.style.height=geo.ch*MINI+'px';e.style.transform='rotate(0deg)'})},560);
   setTimeout(()=>land(g),1300);
 }
@@ -293,7 +313,7 @@ LAY.addEventListener('pointerdown',e=>{
 B.addEventListener('pointermove',e=>{
   if(!drag)return;const dx=e.clientX-drag.x,dy=e.clientY-drag.y;
   if(!drag.on){if(Math.hypot(dx,dy)<8)return;drag.on=true;
-    drag.base=drag.ids.map((id,k)=>{const q=els.get(id);q.classList.add('drag');q.style.zIndex=400+k;return [parseFloat(q.style.left),parseFloat(q.style.top)]})}
+    drag.base=drag.ids.map((id,k)=>{const q=els.get(id);clearTimeout(q._zt);q._zt=null;q.classList.add('drag');q.style.zIndex=400+k;return [parseFloat(q.style.left),parseFloat(q.style.top)]})}
   drag.dx=dx;
   drag.ids.forEach((id,k)=>{const q=els.get(id);q.style.left=drag.base[k][0]+dx+'px';q.style.top=drag.base[k][1]+dy+'px'});
 });
@@ -368,8 +388,6 @@ document.addEventListener('keydown',e=>{
 });
 const ro=new ResizeObserver(()=>render());
 
-for(let s=0;s<4;s++)for(let r=11;r<=13;r++){const im=new Image();im.src=`cards/${RN[r]}${SL[s]}.webp`}
-{const im=new Image();im.src='cards/AS.webp'}
 function start(d){
   S=(d&&Array.isArray(d.cols))?d:(load()||fresh(1));
   setPick(S.n);
@@ -377,7 +395,7 @@ function start(d){
   ro.observe(B);render();
   if(S.done.length===8)win();
 }
-window.claude?.hot?.ready?window.claude.hot.ready(start):start(window.claude?.hot?.data??{});
+artGate.then(()=>{window.claude?.hot?.ready?window.claude.hot.ready(start):start(window.claude?.hot?.data??{})});
 }
 </script>
 </body></html>
