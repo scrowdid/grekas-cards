@@ -5,6 +5,23 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Libre+Baskerville:wght@400;700&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="../table/table.css">
+<style>
+.hint.to{--glow:#ffc53d}
+@media(max-width:900px){#msg{left:50%!important;font-size:14px;padding:8px 12px}}
+#stat{position:fixed;inset:0;display:none;place-items:center;background:rgba(10,30,20,.6);z-index:970}
+#stat.on{display:grid}
+#stat>div{background:var(--card);color:var(--blk);padding:24px 28px;border-radius:16px;width:min(520px,94vw);max-height:94vh;overflow:auto}
+#stat h2{margin:0 0 10px;font-size:28px;text-align:center}
+#stat table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}
+#stat th,#stat td{padding:8px 6px;text-align:center;font-size:18px}
+#stat tr>:first-child{text-align:left;font-size:16px;font-weight:400}
+#stat td{font-weight:700;border-top:1px solid rgba(0,0,0,.16)}
+#stat .me{background:rgba(23,63,43,.13)}
+#stat p{font-size:14px;margin:12px 0 0;text-align:center}
+#stat .row{display:flex;justify-content:center;gap:12px;margin-top:16px}
+#stat .btn{color:#fff;background:var(--felt);border-color:var(--felt)}
+#stat #wipe{color:var(--blk);background:none;border-color:rgba(0,0,0,.35);min-width:6.5em}
+</style>
 </head>
 <body>
 <svg width="0" height="0" style="position:absolute" aria-hidden="true"><clipPath id="gclip" clipPathUnits="userSpaceOnUse"><rect x="-10" y="0" width="60" height="46"/></clipPath></svg>
@@ -27,14 +44,18 @@
   </div>
   <button class="btn" id="undo">Undo</button>
   <button class="btn" id="hint">Hint</button>
+  <button class="btn" id="statBtn" aria-haspopup="dialog">Stats</button>
   <div class="stats"><span>Moves <b id="mv">0</b></span><span>Score <b id="sc">500</b></span><span>Runs <b id="rn">0</b> of 8</span></div>
 </footer>
 <div id="msg" role="status"></div>
+<div id="stat" role="dialog" aria-modal="true" aria-labelledby="statH"><div><h2 id="statH">Your Spider record</h2><table id="statT"></table>
+  <p>Kept in this browser, on this device.</p>
+  <div class="row"><button class="btn" id="statX">Close</button><button class="btn" id="wipe">Reset</button></div></div></div>
 <script src="../table/table.js"></script>
 <script>
 {
-const {face,Deck,input,say,flash,stamp,newButton,picker,save,load,shuffle,jitter,tilt,artGate,$}=Table;
-const KEY='spider-v1',VER='v16 · Dec 10, 2026',MINI=.6;
+const {SU,RN,face,Deck,input,say,stamp,newButton,picker,save,load,shuffle,jitter,tilt,artGate,$}=Table;
+const KEY='spider-v1',VER='v17 · Dec 28, 2026',MINI=.6;
 const B=$('board'),FIX=$('fix'),LAY=$('lay');
 let S=null,undo=[],geo={},FLY=[];const LAND=new Set();
 const deck=Deck(LAY,()=>({x:geo.sx,y:0,w:geo.cw*MINI,h:geo.ch*MINI}));
@@ -46,9 +67,10 @@ function fresh(n){
   shuffle(d);
   const cols=[];for(let c=0;c<10;c++)cols.push(d.splice(0,c<4?6:5));
   cols.forEach(c=>{c[c.length-1].up=true});
-  return {n,cols,stock:d,done:[],moves:0,score:500};
+  return {n,cols,stock:d,done:[],moves:0,score:500,gid:newId(),ms:0};
 }
-const push=()=>{undo.push(JSON.stringify(S));if(undo.length>300)undo.shift()};
+const newId=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,6);
+const push=()=>{tick();undo.push(JSON.stringify(S));if(undo.length>300)undo.shift()};
 function isRun(c,i){
   const col=S.cols[c];if(!col[i]||!col[i].up)return false;
   for(let k=i;k<col.length-1;k++){if(col[k+1].s!==col[k].s||col[k+1].r!==col[k].r-1)return false}
@@ -61,7 +83,7 @@ function complete(c){
   const i=col.length-13;
   if(col[i].r===13&&isRun(c,i)){const run=col.splice(i);S.done.push(run[0].s);LAND.add(S.done.length-1);FLY.push({ids:run.map(k=>k.id),f:S.done.length-1,go:false});S.score+=100;flip(c)}
 }
-function after(){save(KEY,S);render();if(S.done.length===8)setTimeout(win,FLY.length?1400:0)}
+function after(){dropHints();save(KEY,S);render();if(S.done.length===8)setTimeout(win,FLY.length?1400:0)}
 function settle(cs,ms){setTimeout(()=>{const n=S.done.length;cs.forEach(complete);if(S.done.length>n)after()},ms)}
 function doMove(f,i,t){push();const run=S.cols[f].splice(i);S.cols[t].push(...run);flip(f);S.moves++;S.score--;after();settle([t],260)}
 function deal(){
@@ -81,22 +103,122 @@ function target(f,i){
   }
   return any>=0?any:empty;
 }
-function findHint(){
-  let best=null,bv=-1;
-  S.cols.forEach((col,f)=>{for(let i=0;i<col.length;i++){
-    if(!isRun(f,i))continue;const k=col[i],p=col[i-1];
-    for(let t=0;t<10;t++){
-      if(t===f)continue;const tc=S.cols[t];if(!tc.length)continue;
-      const top=tc[tc.length-1];if(top.r!==k.r+1)continue;
-      const same=top.s===k.s;
-      if(p&&p.up&&p.r===k.r+1&&(p.s===k.s||!same))continue;
-      const v=(same?4:0)+(p&&!p.up?3:0)+(!p?2:0)+1;
-      if(v>bv){bv=v;best={f,i,t}}
+// ---------- Hints ----------
+// Every legal play is scored on what a player can see (face-down cards are never peeked at), including plays
+// that only pay off a step or two later. Hint shows the best one; asking again steps through the rest.
+const LINK=10,MIX=1,TURN=12,OPEN=5,DONE=200;
+function colVal(col){
+  if(!col.length)return OPEN;
+  let v=0,dn=0;
+  for(let k=0;k<col.length;k++){
+    if(!col[k].up){dn++;continue}
+    const p=col[k-1];if(p&&p.up&&p.r===col[k].r+1)v+=p.s===col[k].s?LINK:MIX;
+  }
+  if(!col[col.length-1].up)v+=TURN-dn; // about to be turned over; shallower piles are worth more
+  if(col[0].up&&col[0].r===13)v+=3;
+  return v-dn;
+}
+function plays(cols){
+  const out=[],hole=cols.findIndex(c=>!c.length);
+  cols.forEach((col,f)=>{
+    for(let i=col.length-1;i>=0&&col[i].up;i--){
+      if(i<col.length-1&&!(col[i+1].s===col[i].s&&col[i+1].r===col[i].r-1))break;
+      const k=col[i],p=col[i-1],split=!!(p&&p.up&&p.s===k.s&&p.r===k.r+1);
+      for(let t=0;t<10;t++){
+        if(t===f)continue;const top=cols[t][cols[t].length-1];
+        if(!top){if(t!==hole||i===0)continue}
+        else if(!top.up||top.r!==k.r+1)continue;
+        const nf=col.slice(0,i);let nt=cols[t].concat(col.slice(i)),fin=false;
+        const h=nt.length-13;
+        if(h>=0&&nt[h].up&&nt[h].r===13){fin=true;for(let q=h;q<nt.length-1;q++)if(!nt[q+1].up||nt[q+1].s!==nt[q].s||nt[q+1].r!==nt[q].r-1){fin=false;break}}
+        if(fin)nt=nt.slice(0,h);
+        const gain=colVal(nf)+colVal(nt)+(fin?DONE:0)-colVal(col)-colVal(cols[t]);
+        out.push({f,i,t,k,p,top,split,fin,gain,nf,nt,key:k.id+'>'+(top?top.id:'x')});
+      }
     }
-  }});
-  if(!best){const e=S.cols.findIndex(c=>!c.length);
-    if(e>=0)S.cols.forEach((col,f)=>{if(best)return;for(let i=1;i<col.length;i++)if(isRun(f,i)&&!col[i-1].up){best={f,i,t:e};break}});}
+  });
+  return out;
+}
+function follow(cols,m){const c=cols.slice();c[m.f]=m.nf;c[m.t]=m.nt;return c}
+// Best payoff that a play newly makes possible (a play that was already there, for the same gain, doesn't count).
+function setup(cols,had,m,depth){
+  const next=follow(cols,m),list=plays(next),was=new Map(had.map(x=>[x.key,x.gain]));
+  let best=null;
+  for(const n of list){
+    if(n.k.id===m.k.id||(was.has(n.key)&&was.get(n.key)>=n.gain))continue;
+    let v=n.gain,pay=n;
+    if(depth>1){const d=setup(next,list,n,depth-1);if(d&&n.gain+d.v>v){v=n.gain+d.v;pay=d.pay}}
+    v-=.5;if(!best||v>best.v)best={v,pay};
+  }
   return best;
+}
+const nm=k=>RN[k.r]+SU[k.s];
+function why(m){
+  if(m.fin)return 'finishes a run!';
+  if(m.back)return 'back the way you came';
+  const w=[];
+  if(m.top&&m.top.s===m.k.s&&!m.split)w.push('same suit');
+  if(!m.p)w.push('opens a column');else if(!m.p.up)w.push('turns over a card');
+  if(m.pay&&!w.length)w.push(m.pay.fin?'sets up a finished run':`sets up ${nm(m.pay.k)} ${m.pay.top?'onto '+nm(m.pay.top):'to the open column'}`);
+  if(!w.length)w.push(!m.top?'uses the open column':m.gain>0?'builds in order':'just a sideways move');
+  return w.join(', ');
+}
+const sig=cols=>cols.map(c=>c.map(k=>k.id).join()).sort().join('|');
+// Boards already visited since the last deal, so hints never lead around in circles.
+function visited(){
+  const seen=new Set([sig(S.cols)]);
+  for(let u=undo.length-1;u>=0;u--){const o=JSON.parse(undo[u]);if(o.stock.length!==S.stock.length||o.done.length!==S.done.length)break;seen.add(sig(o.cols))}
+  return seen;
+}
+function findHints(){
+  const all=plays(S.cols),good=[],side=[],rest=[],back=[],seen=visited();
+  for(const m of all){
+    if(!m.fin&&seen.has(sig(follow(S.cols,m)))){m.v=-99;m.back=true;if(m.top)back.push(m);continue}
+    m.v=m.gain;
+    const d=setup(S.cols,all,m,2);
+    if(d&&m.gain+d.v>Math.max(0,m.gain)){m.v=m.gain+d.v;m.pay=d.pay}
+    (m.v>0?good:m.top&&!m.split?side:rest).push(m);
+  }
+  const by=(a,b)=>b.v-a.v||b.k.r-a.k.r; // ties: high cards first, since an ace caps its column
+  const list=[...good.sort(by),...side.sort(by)],hole=S.cols.some(c=>!c.length);
+  if(rest.length&&!good.length&&(hole||!list.length))list.unshift(...rest.sort(by).slice(0,3));
+  if(!list.length)list.push(...back);
+  if(S.stock.length&&!hole)list.push({deal:true});
+  return list;
+}
+let HL=null,HI=-1,LIT=[],litT;
+function unlight(){clearTimeout(litT);LIT.forEach(e=>e.classList.remove('hint','to'));LIT=[]}
+function dropHints(){unlight();HL=null;HI=-1}
+
+// ---------- Record book: localStorage, one tally per suit count ----------
+const SKEY='spider-stats-v1',NS=[1,2,4];
+const book=()=>load(SKEY,d=>d.by)||{by:{},won:null};
+const tally=(b,n)=>b.by[n]||(b.by[n]={played:0,won:0,streak:0,best:0,moves:null,ms:null});
+let last=Date.now();
+// Playing time: long gaps (dinner, a nap) count for two minutes at most.
+function tick(){const now=Date.now();if(S&&S.ms!=null)S.ms+=Math.min(now-last,120000);last=now}
+const clock=ms=>{const s=Math.round(ms/1000),h=Math.floor(s/3600),m=Math.floor(s/60)%60,z=x=>String(x).padStart(2,'0');return h?`${h}:${z(m)}:${z(s%60)}`:`${m}:${z(s%60)}`};
+function logWin(){
+  const b=book();if(b.won===S.gid)return tally(b,S.n);
+  const a=tally(b,S.n);b.won=S.gid;a.played++;a.won++;a.streak++;a.best=Math.max(a.best,a.streak);
+  if(a.moves==null||S.moves<a.moves)a.moves=S.moves;
+  if(S.ms!=null&&(a.ms==null||S.ms<a.ms))a.ms=S.ms;
+  save(SKEY,b);return a;
+}
+// Walking away from a game that has been started counts as a loss.
+function logQuit(){
+  if(!S||!S.moves||S.done.length===8)return;
+  const b=book();if(b.won===S.gid)return;
+  const a=tally(b,S.n);a.played++;a.streak=0;save(SKEY,b);
+}
+function showStats(v){
+  $('stat').classList.toggle('on',v);if(!v)return $('statBtn').focus();
+  const b=book(),as=NS.map(n=>tally(b,n)),me=n=>n===S.n?' class="me"':'';
+  const row=(t,f)=>`<tr><th scope="row">${t}</th>${as.map((a,i)=>`<td${me(NS[i])}>${f(a)}</td>`).join('')}</tr>`;
+  $('statT').innerHTML=`<tr><th></th>${NS.map(n=>`<th scope="col"${me(n)}>${n} suit${n>1?'s':''}</th>`).join('')}</tr>`
+    +row('Played',a=>a.played)+row('Won',a=>a.won)+row('Win rate',a=>a.played?Math.round(a.won/a.played*100)+'%':'–')
+    +row('Current streak',a=>a.streak)+row('Longest streak',a=>a.best)+row('Fewest moves',a=>a.moves??'–')+row('Fastest win',a=>a.ms==null?'–':clock(a.ms));
+  $('statX').focus();
 }
 function box(x,y,m=1){return `left:${x}px;top:${y}px;width:${geo.cw*m}px;height:${geo.ch*m}px`}
 function drawFixed(){
@@ -137,7 +259,7 @@ function render(){
   $('undo').disabled=!undo.length;
 }
 function find(id){for(let c=0;c<10;c++){const i=S.cols[c].findIndex(k=>k.id===id);if(i>=0)return [c,i]}return null}
-function win(){$('winTxt').textContent=`All eight runs in ${S.moves} moves, final score ${S.score}.`;$('win').classList.add('on')}
+function win(){const a=logWin();$('winTxt').textContent=`All eight runs in ${S.moves} moves, final score ${S.score}. `+(a.streak>1?`That's ${a.streak} wins in a row!`:`That's win number ${a.won} with ${S.n} suit${S.n>1?'s':''}.`);$('win').classList.add('on')}
 // A finished king-to-ace run lifts off its column and flies to the next empty slot top left.
 function launch(g){
   const es=g.ids.map(id=>deck.get(id)).filter(Boolean);
@@ -156,31 +278,48 @@ function land(g){
   deck.prune(keep);drawFixed();
 }
 function cancelFlights(){FLY=[];LAND.clear()}
-function newGame(n){cancelFlights();undo=[];deck.clear();S=fresh(n);pick.set(n);$('win').classList.remove('on');save(KEY,S);render()}
-function doUndo(){if(!undo.length)return;cancelFlights();S=JSON.parse(undo.pop());$('win').classList.remove('on');save(KEY,S);render()}
+function newGame(n){logQuit();dropHints();last=Date.now();cancelFlights();undo=[];deck.clear();S=fresh(n);pick.set(n);$('win').classList.remove('on');save(KEY,S);render()}
+function doUndo(){if(!undo.length)return;tick();dropHints();cancelFlights();const ms=S.ms;S=JSON.parse(undo.pop());S.ms=ms;$('win').classList.remove('on');save(KEY,S);render()}
 function hint(){
-  const h=findHint(),lit=[];
-  if(h){const tc=S.cols[h.t];
-    S.cols[h.f].slice(h.i).forEach(q=>lit.push(deck.get(q.id)));
-    lit.push(tc.length?deck.get(tc[tc.length-1].id):FIX.querySelector(`.slot[data-col="${h.t}"]`));
-  }else if(S.stock.length){const st=FIX.querySelectorAll('.stock');lit.push(st[st.length-1])}
-  else say('No moves left. Try Undo, or start a new game.');
-  flash(lit);
+  if(statOpen()||S.done.length===8)return;
+  if(!HL){HL=findHints();HI=-1}
+  if(!HL.length)return say('No moves left. Try Undo, or start a new game.');
+  unlight();HI=(HI+1)%HL.length;
+  const h=HL[HI],n=HL.length>1?`${HI+1} of ${HL.length}: `:'';
+  if(h.deal){const st=FIX.querySelectorAll('.stock');LIT=[st[st.length-1]];say(n+(HL.length>1?'or deal a new row':'time to deal a new row'))}
+  else{
+    LIT=S.cols[h.f].slice(h.i).map(q=>deck.get(q.id));
+    const to=h.top?deck.get(h.top.id):FIX.querySelector(`.slot[data-col="${h.t}"]`);to.classList.add('to');LIT.push(to);
+    say(`${n}${nm(h.k)} ${h.top?'onto '+nm(h.top):'to the open column'}, ${why(h)}`);
+  }
+  LIT.forEach(e=>{void e.offsetWidth;e.classList.add('hint')});
+  litT=setTimeout(unlight,2300);
 }
+const statOpen=()=>$('stat').classList.contains('on');
 
-input({B,LAY,FIX,deck,render,deal,hint,undo:doUndo,escape:()=>pick.close(),
+input({B,LAY,FIX,deck,render,deal,hint,undo:doUndo,busy:statOpen,escape:()=>{pick.close();if(statOpen())showStats(false)},
   pick(id){
     const loc=find(id);if(!loc)return null;const [c,i]=loc;
     if(!isRun(c,i)){if(S.cols[c][i].up)say('Only cards of one suit, in order, can move together.');return null}
     return {ids:S.cols[c].slice(i).map(k=>k.id),data:{c,i}};
   },
-  tap({c,i}){const t=target(c,i);if(t>=0)doMove(c,i,t);else say('No spot for that card yet.')},
+  // Tapping any glowing card plays the hint; the hinted card keeps that aim after the glow fades.
+  tap({c,i}){
+    const h=HL&&HL[HI];
+    if(h&&h.f===c&&(i===h.i||(i>h.i&&LIT.length)))return doMove(c,h.i,h.t);
+    const t=target(c,i);if(t>=0)doMove(c,i,t);else say('No spot for that card yet.')},
   drop({c,i},cx){
     const t=Math.max(0,Math.min(9,Math.floor((cx-geo.x0+geo.gap/2)/(geo.cw+geo.gap))));
     if(t!==c&&canPlace(S.cols[c][i],t)){doMove(c,i,t);return true}
     return false;
   }});
 $('undo').onclick=doUndo;$('hint').onclick=hint;
+$('statBtn').onclick=()=>showStats(true);$('statX').onclick=()=>showStats(false);
+$('stat').onclick=e=>{if(e.target===$('stat'))showStats(false)};
+let wipeT=0;
+$('wipe').onclick=()=>{const b=$('wipe');clearTimeout(wipeT);
+  if(b.textContent==='Reset'){b.textContent='Sure?';wipeT=setTimeout(()=>{b.textContent='Reset'},3000);return}
+  b.textContent='Reset';save(SKEY,{by:{},won:book().won});showStats(true)};
 newButton($('new'),()=>S.moves&&S.done.length<8,()=>newGame(PICK));
 $('again').onclick=()=>newGame(PICK);
 let PICK=2;
@@ -188,7 +327,9 @@ const pick=picker($('suitBtn'),$('menu'),n=>`${n} suit${n>1?'s':''}`,n=>{PICK=n;
   if(n===S.n)return;if(!S.moves)newGame(n);else say(`Click New to play with ${n} suit${n>1?'s':''}.`)});
 stamp(VER,'deal');
 artGate.then(()=>{
-  S=load(KEY,d=>Array.isArray(d.cols)&&d.cols.length===10)||fresh(2);save(KEY,S);
+  S=load(KEY,d=>Array.isArray(d.cols)&&d.cols.length===10)||fresh(2);
+  if(!S.gid){S.gid=newId();S.ms=S.moves?null:0} // a game saved before the record book existed
+  save(KEY,S);
   PICK=S.n;pick.set(S.n);
   new ResizeObserver(()=>render()).observe(B);render();
   if(S.done.length===8)win();
