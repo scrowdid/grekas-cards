@@ -7,7 +7,7 @@
 <link rel="stylesheet" href="../table/table.css">
 <style>
 .hint.to{--glow:#ffc53d}
-@media(max-width:900px){#msg{left:50%!important;font-size:14px;padding:8px 12px}}
+@media(max-width:900px){#msg{left:50%!important;font-size:14px;padding:8px 12px;white-space:normal;width:max-content;max-width:94vw;text-align:center}}
 #stat{position:fixed;inset:0;display:none;place-items:center;background:rgba(10,30,20,.6);z-index:970}
 #stat.on{display:grid}
 #stat>div{background:var(--card);color:var(--blk);padding:24px 28px;border-radius:16px;width:min(520px,94vw);max-height:94vh;overflow:auto}
@@ -55,7 +55,7 @@
 <script>
 {
 const {SU,RN,face,Deck,input,say,stamp,newButton,picker,save,load,shuffle,jitter,tilt,artGate,$}=Table;
-const KEY='spider-v1',VER='v17 · Dec 28, 2026',MINI=.6;
+const KEY='spider-v1',VER='v18 · Dec 28, 2026',MINI=.6;
 const B=$('board'),FIX=$('fix'),LAY=$('lay');
 let S=null,undo=[],geo={},FLY=[];const LAND=new Set();
 const deck=Deck(LAY,()=>({x:geo.sx,y:0,w:geo.cw*MINI,h:geo.ch*MINI}));
@@ -155,7 +155,9 @@ function setup(cols,had,m,depth){
 const nm=k=>RN[k.r]+SU[k.s];
 function why(m){
   if(m.fin)return 'finishes a run!';
-  if(m.back)return 'back the way you came';
+  if(m.route)return `step 1 of ${m.route.n}: ${m.route.goal}`;
+  if(m.fill&&!m.top)return 'fills the hole so you can deal';
+  if(m.maybe)return 'a long shot';
   const w=[];
   if(m.top&&m.top.s===m.k.s&&!m.split)w.push('same suit');
   if(!m.p)w.push('opens a column');else if(!m.p.up)w.push('turns over a card');
@@ -163,27 +165,81 @@ function why(m){
   if(!w.length)w.push(!m.top?'uses the open column':m.gain>0?'builds in order':'just a sideways move');
   return w.join(', ');
 }
-const sig=cols=>cols.map(c=>c.map(k=>k.id).join()).sort().join('|');
-// Boards already visited since the last deal, so hints never lead around in circles.
-function visited(){
-  const seen=new Set([sig(S.cols)]);
-  for(let u=undo.length-1;u>=0;u--){const o=JSON.parse(undo[u]);if(o.stock.length!==S.stock.length||o.done.length!==S.done.length)break;seen.add(sig(o.cols))}
-  return seen;
+// Two boards that look alike count as the same board: face-down count, then the face-up cards, columns in any order.
+const ch=k=>String.fromCharCode(64+k.s*16+k.r);
+const downs=c=>c.filter(k=>!k.up).length,ups=c=>c.filter(k=>k.up).map(ch).join('');
+const sig=cols=>cols.map(c=>downs(c)+ups(c)).sort().join();
+const sum=(a,f)=>a.reduce((n,x)=>n+f(x),0);
+const total=cols=>sum(cols,colVal),holes=cols=>cols.filter(c=>!c.length).length;
+const links=cols=>sum(cols,c=>c.filter((k,i)=>i&&k.up&&c[i-1].up&&c[i-1].s===k.s&&c[i-1].r===k.r+1).length);
+// Earlier boards back to the last deal, turned card or finished run; past that point nothing can repeat.
+function boards(){
+  const out=[],d=sum(S.cols,downs);
+  for(let u=undo.length-1;u>=0;u--){const o=JSON.parse(undo[u]);
+    if(o.stock.length!==S.stock.length||o.done.length!==S.done.length||sum(o.cols,downs)!==d)break;out.push(o.cols)}
+  return out;
+}
+// Looks for the shortest route from here to real progress, trying every arrangement the face-up cards can reach.
+// Progress = turning a card or finishing a run; with a deal still to come, also a new open column or a longer
+// same-suit run. If every arrangement has been tried and none gets there, that is proof nothing is left.
+const REACH=15000;
+function route(cols,soft,h0,l0,avoid){
+  const D=cols.map(downs);
+  const same=(a,b)=>a.charCodeAt(0)-1===b.charCodeAt(0); // b sits on a, same suit, one lower
+  const rank=c=>c.charCodeAt(0)&15,key=c=>c.map((u,x)=>D[x]+u).sort().join();
+  const c0=cols.map(ups);
+  const q=[{c:c0,h:h0,l:l0,n:0,m:null}],seen=new Set(avoid);seen.add(key(c0));
+  const t0=performance.now();
+  for(let x=0;x<q.length;x++){
+    if(q.length>REACH||(x%256===255&&performance.now()-t0>400))return {unsure:true};
+    const {c,h,l,n,m}=q[x],hole=c.findIndex((u,y)=>!u&&!D[y]);
+    for(let f=0;f<10;f++){
+      const u=c[f];
+      for(let i=u.length-1;i>=0;i--){
+        if(i<u.length-1&&!same(u[i],u[i+1]))break;
+        for(let t=0;t<10;t++){
+          if(t===f)continue;const v=c[t],top=v[v.length-1];
+          if(top?rank(top)!==rank(u[i])+1:t!==hole||(i===0&&!D[f]))continue;
+          const first=m||{f,i:i+D[f],t},w=v+u.slice(i),r=w.slice(-13);
+          if(i===0&&D[f])return {first,n:n+1,goal:'turns over a card'};
+          if(r.length===13&&rank(r[0])===13&&[...r].every((z,k)=>!k||same(r[k-1],z)))return {first,n:n+1,goal:'finishes a run'};
+          const h2=h+(i===0?1:0)-(top?0:1),l2=l+(top&&same(top,u[i])?1:0)-(i&&same(u[i-1],u[i])?1:0);
+          if(soft&&h2>=0&&l2>=0&&h2+l2>0)return {first,n:n+1,goal:h2>0?'opens a column':'joins up a suit'};
+          const c2=c.slice();c2[f]=u.slice(0,i);c2[t]=w;const k=key(c2);
+          if(!seen.has(k)){seen.add(k);q.push({c:c2,h:h2,l:l2,n:n+1,m:first})}
+        }
+      }
+    }
+  }
+  return {dead:true};
 }
 function findHints(){
-  const all=plays(S.cols),good=[],side=[],rest=[],back=[],seen=visited();
+  const all=plays(S.cols),good=[],side=[],rest=[],past=[S.cols,...boards()],seen=new Set(past.map(sig)),left=S.stock.length>0,hole=S.cols.some(c=>!c.length);
+  // Useful means better than the best board so far, not just better than now: taking a parked card back is no progress.
+  const now=total(S.cols),top=past.reduce((a,b)=>total(b)>total(a)?b:a),need=total(top)-now;
+  const h0=holes(S.cols)-holes(top),l0=links(S.cols)-links(top);
   for(const m of all){
-    if(!m.fin&&seen.has(sig(follow(S.cols,m)))){m.v=-99;m.back=true;if(m.top)back.push(m);continue}
     m.v=m.gain;
+    if(!m.fin&&seen.has(sig(follow(S.cols,m)))){m.old=1;continue}
     const d=setup(S.cols,all,m,2);
     if(d&&m.gain+d.v>Math.max(0,m.gain)){m.v=m.gain+d.v;m.pay=d.pay}
-    (m.v>0?good:m.top&&!m.split?side:rest).push(m);
+    (m.fin||(m.p&&!m.p.up)||m.v>need?good:m.top&&!m.split?side:rest).push(m);
   }
   const by=(a,b)=>b.v-a.v||b.k.r-a.k.r; // ties: high cards first, since an ace caps its column
-  const list=[...good.sort(by),...side.sort(by)],hole=S.cols.some(c=>!c.length);
-  if(rest.length&&!good.length&&(hole||!list.length))list.unshift(...rest.sort(by).slice(0,3));
-  if(!list.length)list.push(...back);
-  if(S.stock.length&&!hole)list.push({deal:true});
+  let list=good.sort(by),r=null;
+  if(!list.some(m=>m.fin||(m.p&&!m.p.up))&&(!left||!list.length)){
+    r=route(S.cols,left,h0,l0,seen);
+    if(r.dead)r=route(S.cols,left,h0,l0); // only a search with nothing skipped counts as proof
+    if(r.dead&&!left)return Object.assign([],{dead:true});
+    if(r.first){
+      const m=all.find(x=>x.f===r.first.f&&x.i===r.first.i&&x.t===r.first.t);
+      if(r.n>1)m.route=r;list=[m,...list.filter(x=>x!==m)];
+    }
+  }
+  // Pure shuffles are offered only when the search ran out of room before it could rule them out.
+  if(!list.length&&r&&r.unsure&&!left)list=[...side.sort(by),...rest.sort(by).slice(0,3)].map(m=>(m.maybe=true,m));
+  if(left&&hole&&!list.length)list=all.filter(m=>!m.top).sort((a,b)=>(a.old||0)-(b.old||0)||by(a,b)).slice(0,3).map(m=>(m.fill=true,m));
+  if(left&&!hole)list.push({deal:true});
   return list;
 }
 let HL=null,HI=-1,LIT=[],litT;
@@ -259,7 +315,7 @@ function render(){
   $('undo').disabled=!undo.length;
 }
 function find(id){for(let c=0;c<10;c++){const i=S.cols[c].findIndex(k=>k.id===id);if(i>=0)return [c,i]}return null}
-function win(){const a=logWin();$('winTxt').textContent=`All eight runs in ${S.moves} moves, final score ${S.score}. `+(a.streak>1?`That's ${a.streak} wins in a row!`:`That's win number ${a.won} with ${S.n} suit${S.n>1?'s':''}.`);$('win').classList.add('on')}
+function win(){if(S.done.length<8)return;const a=logWin();$('winTxt').textContent=`All eight runs in ${S.moves} moves, final score ${S.score}. `+(a.streak>1?`That's ${a.streak} wins in a row!`:`That's win number ${a.won} with ${S.n} suit${S.n>1?'s':''}.`);$('win').classList.add('on')}
 // A finished king-to-ace run lifts off its column and flies to the next empty slot top left.
 function launch(g){
   const es=g.ids.map(id=>deck.get(id)).filter(Boolean);
@@ -283,10 +339,10 @@ function doUndo(){if(!undo.length)return;tick();dropHints();cancelFlights();cons
 function hint(){
   if(statOpen()||S.done.length===8)return;
   if(!HL){HL=findHints();HI=-1}
-  if(!HL.length)return say('No moves left. Try Undo, or start a new game.');
+  if(!HL.length)return say(HL.dead&&plays(S.cols).length?'No useful moves left, only shuffling. Undo, or start a new game.':'No moves left. Undo, or start a new game.');
   unlight();HI=(HI+1)%HL.length;
   const h=HL[HI],n=HL.length>1?`${HI+1} of ${HL.length}: `:'';
-  if(h.deal){const st=FIX.querySelectorAll('.stock');LIT=[st[st.length-1]];say(n+(HL.length>1?'or deal a new row':'time to deal a new row'))}
+  if(h.deal){const st=FIX.querySelectorAll('.stock');LIT=[st[st.length-1]];say(n+(HL.length>1?'or deal a new row':'Nothing useful left here. Time to deal.'))}
   else{
     LIT=S.cols[h.f].slice(h.i).map(q=>deck.get(q.id));
     const to=h.top?deck.get(h.top.id):FIX.querySelector(`.slot[data-col="${h.t}"]`);to.classList.add('to');LIT.push(to);
