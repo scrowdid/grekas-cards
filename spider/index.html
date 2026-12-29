@@ -55,7 +55,7 @@
 <script>
 {
 const {SU,RN,face,Deck,input,say,stamp,newButton,picker,save,load,shuffle,jitter,tilt,artGate,$}=Table;
-const KEY='spider-v1',VER='v18 · Dec 28, 2026',MINI=.6;
+const KEY='spider-v1',VER='v19 · Dec 29, 2026',MINI=.6;
 const B=$('board'),FIX=$('fix'),LAY=$('lay');
 let S=null,undo=[],geo={},FLY=[];const LAND=new Set();
 const deck=Deck(LAY,()=>({x:geo.sx,y:0,w:geo.cw*MINI,h:geo.ch*MINI}));
@@ -93,15 +93,18 @@ function deal(){
   for(let c=0;c<10;c++){const k=S.stock.pop();k.up=true;S.cols[c].push(k)}
   S.moves++;after();settle([0,1,2,3,4,5,6,7,8,9],380);
 }
+// Length of the one-suit run at the bottom of a column.
+function tail(c){let i=S.cols[c].length-1;while(i>0&&isRun(c,i-1))i--;return S.cols[c].length-i}
+// Where a tapped card goes: the longest run of its suit, then any card one higher, then an empty column. Ties go left.
 function target(f,i){
-  const card=S.cols[f][i];let any=-1,empty=-1;
+  const card=S.cols[f][i];let best=-1,len=0,any=-1,empty=-1;
   for(let t=0;t<10;t++){
     if(t===f)continue;const col=S.cols[t];
     if(!col.length){if(empty<0&&i>0)empty=t;continue}
     const top=col[col.length-1];
-    if(top.r===card.r+1){if(top.s===card.s)return t;if(any<0)any=t}
+    if(top.r===card.r+1){if(top.s===card.s){const n=tail(t);if(n>len){len=n;best=t}}else if(any<0)any=t}
   }
-  return any>=0?any:empty;
+  return best>=0?best:any>=0?any:empty;
 }
 // ---------- Hints ----------
 // Every legal play is scored on what a player can see (face-down cards are never peeked at), including plays
